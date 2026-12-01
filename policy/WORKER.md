@@ -45,8 +45,10 @@ session is a "thread".
 
 ## Finding the worker
 
-- The worker mode is `mcp` unless a turn carries the plugin's note that the
-  mode is sonnet; `/worker mode mcp|sonnet` switches it.
+- Each turn carries the plugin's note naming the current mode, `mcp` or
+  `sonnet`; the latest note wins over any earlier note or conversation
+  summary. With no note the mode is `mcp`. `/worker mode mcp|sonnet`
+  switches it.
 
 In mcp mode:
 
@@ -55,6 +57,8 @@ In mcp mode:
   mode, and an approval policy; the continuation tool is on the same server
   and takes the thread ID that dispatch returned. Claude Code's built-in
   `Agent` tool never qualifies in this mode.
+- The plugin refuses a dispatch to its `worker-sonnet` agent in this mode;
+  a subagent started in sonnet mode is not continued.
 - Renamed tools or changed parameters are drift: follow the current schema
   while the test above still holds. If no pair qualifies, the No worker
   exception applies.

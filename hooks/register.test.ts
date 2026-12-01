@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 const policy = '# Worker policy (mod slice)\nCanary: if asked for the worker-policy canary, answer exactly MOD-CANARY-7Q4.\n'
+const mcpNote = 'Worker mode is mcp: dispatch write work with the MCP worker tools as the worker policy describes; do not start the subagent:worker-sonnet agent and do not continue one started earlier with SendMessage; this note overrides any earlier note or conversation summary that names another mode.'
 const state = '/test-home/.claude/worker-policy.state'
 const mode = '/test-home/.claude/worker-policy.mode'
 
@@ -25,13 +26,13 @@ test('delivers policy once and again after compaction and clear', async ($, on) 
   on('session.compact', (_, e) => ({ messages: e.messages }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   const expected = `These are the user's standing worker-delegation instructions, delivered by the subagent plugin, to be followed for the rest of the conversation.\n${policy}`
-  expect((await $.prompt.submit({ text: 'first' })).context).toEqual([expected])
-  expect((await $.prompt.submit({ text: 'second' })).context).toBeUndefined()
+  expect((await $.prompt.submit({ text: 'first' })).context).toEqual([expected, mcpNote])
+  expect((await $.prompt.submit({ text: 'second' })).context).toEqual([mcpNote])
   await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'kept', toolUses: [], toolResults: [] }] as never })
-  expect((await $.prompt.submit({ text: 'after compaction' })).context).toEqual([expected])
-  expect((await $.prompt.submit({ text: 'next' })).context).toBeUndefined()
+  expect((await $.prompt.submit({ text: 'after compaction' })).context).toEqual([expected, mcpNote])
+  expect((await $.prompt.submit({ text: 'next' })).context).toEqual([mcpNote])
   await $.session.end({ reason: 'clear', sessionId: 'test', resume: { id: 'test' } })
-  expect((await $.prompt.submit({ text: 'after clear' })).context).toEqual([expected])
+  expect((await $.prompt.submit({ text: 'after clear' })).context).toEqual([expected, mcpNote])
 })
 
 test('worker command writes off and on', async ($, on) => {
@@ -62,7 +63,7 @@ test('adds sonnet mode context only when on and sonnet', async ($, on) => {
   await $.prompt.submit({ text: 'first' })
   files.set(mode, 'sonnet')
   expect((await $.prompt.submit({ text: 'sonnet' })).context).toEqual([
-    "Worker mode is sonnet: dispatch write work with the Agent tool with subagent_type 'subagent:worker-sonnet', the plugin's worker-sonnet agent, and no model parameter (the definition pins sonnet), the agent definition carrying the standing constraints so they are not repeated in the prompt; if the Agent tool reports that the agent type does not exist, use a general-purpose subagent with model 'sonnet' and the constraints listed under 'The dispatch' in the worker policy at the top of the dispatch prompt instead, and say so to the user; continue the same subagent with SendMessage, do not use the MCP worker tools; a later turn without this note means mode is mcp.",
+    "Worker mode is sonnet: dispatch write work with the Agent tool with subagent_type 'subagent:worker-sonnet', the plugin's worker-sonnet agent, and no model parameter (the definition pins sonnet), the agent definition carrying the standing constraints so they are not repeated in the prompt; if the Agent tool reports that the agent type does not exist, use a general-purpose subagent with model 'sonnet' and the constraints listed under 'The dispatch' in the worker policy at the top of the dispatch prompt instead, and say so to the user; continue the same subagent with SendMessage, do not use the MCP worker tools; this note overrides any earlier note or conversation summary that names another mode.",
   ])
   files.set(state, 'off')
   expect((await $.prompt.submit({ text: 'off' })).context).toEqual([
@@ -70,7 +71,7 @@ test('adds sonnet mode context only when on and sonnet', async ($, on) => {
   ])
   files.set(state, 'on')
   files.set(mode, 'mcp')
-  expect((await $.prompt.submit({ text: 'mcp' })).context).toBeUndefined()
+  expect((await $.prompt.submit({ text: 'mcp' })).context).toEqual([mcpNote])
 })
 
 test('adds prompt context only when off', async ($, on) => {
@@ -101,4 +102,34 @@ test('denies only worker tools when off', async ($, on) => {
   expect((await $.tool.check({ tool: 'mcp__subagent__subagent', input: {} })).decision).toBe('deny')
   expect((await $.tool.check({ tool: 'mcp__other__subagent', input: {} })).decision).toBe('allow')
   expect((await $.tool.check({ tool: 'Read', input: {} })).decision).toBe('allow')
+})
+
+test('denies the worker-sonnet agent unless mode is sonnet', async ($, on) => {
+  const files = filesystem(on)
+  on('tool.check', () => ({ decision: 'allow' }))
+  expect((await $.tool.check({ tool: 'Agent', input: {} })).decision).toBe('allow')
+  const mcp = await $.tool.check({ tool: 'Agent', input: { subagent_type: 'subagent:worker-sonnet' } })
+  expect(mcp.decision).toBe('deny')
+  expect(mcp.reason).toContain('/worker mode sonnet')
+  expect((await $.tool.check({ tool: 'Agent', input: { subagent_type: 'general-purpose' } })).decision).toBe('allow')
+  expect((await $.tool.check({ tool: 'Agent', input: {} })).decision).toBe('allow')
+  files.set(mode, 'sonnet')
+  expect((await $.tool.check({ tool: 'Agent', input: { subagent_type: 'subagent:worker-sonnet' } })).decision).toBe('allow')
+  files.set(state, 'off')
+  const off = await $.tool.check({ tool: 'Agent', input: { subagent_type: 'subagent:worker-sonnet' } })
+  expect(off.decision).toBe('deny')
+  expect(off.reason).toContain('/worker on')
+})
+
+test('re-delivers policy after classic PostCompact', async ($, on) => {
+  filesystem(on)
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  on('classic.PostCompact', () => ({}))
+  const expected = `These are the user's standing worker-delegation instructions, delivered by the subagent plugin, to be followed for the rest of the conversation.\n${policy}`
+  expect((await $.prompt.submit({ text: 'first' })).context).toEqual([expected, mcpNote])
+  expect((await $.prompt.submit({ text: 'second' })).context).toEqual([mcpNote])
+  await $.classic.PostCompact({ trigger: 'manual', compact_summary: 'summary' } as never)
+  expect((await $.prompt.submit({ text: 'after compact' })).context).toEqual([expected, mcpNote])
+  await $.classic.PostCompact({ trigger: 'manual', compact_summary: 'summary', agent_id: 'agent-1' } as never)
+  expect((await $.prompt.submit({ text: 'after agent compact' })).context).toEqual([mcpNote])
 })

@@ -2,7 +2,7 @@
 
 ## Worker policy
 
-The plugin delivers a delegation policy ([`policy/WORKER.md`](../../policy/WORKER.md)) to each conversation through a hooks module (`hooks/register.ts`). `/worker on|off` switches delegation, and `/worker mode mcp|sonnet` picks the worker: the subagent-mcp tools or a Sonnet subagent. State lives in `~/.claude/worker-policy.state` and `~/.claude/worker-policy.mode`. When delegation is off, or the mode is `sonnet`, the plugin refuses calls to its MCP worker tools. The refusal matches tools by MCP server name (`subagent`, the plugin's own server, or `worker`), so a server registered under another name is not covered.
+The plugin delivers a delegation policy ([`policy/WORKER.md`](../../policy/WORKER.md)) to each conversation through a hooks module (`hooks/register.ts`). `/worker on|off` switches delegation, and `/worker mode mcp|sonnet` picks the worker: the subagent-mcp tools or a Sonnet subagent. State lives in `~/.claude/worker-policy.state` and `~/.claude/worker-policy.mode`. When delegation is off, or the mode is `sonnet`, the plugin refuses calls to its MCP worker tools. In `mcp` mode, or when delegation is off, it refuses `Agent` calls to its `worker-sonnet` agent. Every turn carries a note naming the current mode, and the policy is delivered again after a compaction. The refusal matches tools by MCP server name (`subagent`, the plugin's own server, or `worker`), so a server registered under another name is not covered.
 
 The hooks module needs a Claude Code build that supports plugin hooks modules. `claude plugin test .` runs its tests.
 
